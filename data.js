@@ -72,6 +72,12 @@ const StorageLab=(()=>{
       valid(Lab.symbolOK(t.s)&&Lab.dateOK(t.d)&&price(t.price)&&price(t.stop)&&Number.isSafeInteger(t.qty)&&t.qty>0&&
         text(t.note)&&typeof t.demo==='boolean'&&Number.isFinite(t.fee)&&t.fee>=0&&t.fee<=5&&
         ((t.out==null && t.exit==null)||(price(t.out)&&Lab.dateOK(t.exit))) && Lab.versions.includes(t.version));
+      if(t.tracked!=null){
+        valid(t.tracked===true && Lab.tradingDay(t.d)&&t.d>='1900-01-01'&&t.d<'9999-01-01'&&
+          Number.isInteger(t.days)&&t.days>=1&&t.days<=5&&t.stop<t.price&&typeof t.atOpen==='boolean'&&
+          (t.hit==null||Lab.dateOK(t.hit)&&t.hit>=t.d)&&(!t.exit||t.exit>=t.d)&&
+          (t.quote==null||Lab.dateOK(t.quote.d)&&t.quote.d>=t.d&&price(t.quote.c)&&typeof t.quote.manual==='boolean'));
+      }
     }
     return {format:1,bars,notes,archive:archive||null,settings};
   }

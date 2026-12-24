@@ -194,6 +194,49 @@ const Lab = (() => {
       over:results.filter(t=>t.pnl< -budget-1e-8).length,
       worst:results.reduce((a,b)=>!a||b.pnl<a.pnl?b:a,null)};
   }
-  return {base,versions,symbolOK,dateOK,requireOK,parseCSV,csv,merge,prepare,mean,rules,plan,checks,stats,run,legacy,reprice,stress};
+  // NYSE regular equity sessions, 2025–28. Outside this range the UI flags estimated dates.
+  const closed=new Set([
+    '2025 01-01 01-09 01-20 02-17 04-18 05-26 06-19 07-04 09-01 11-27 12-25',
+    '2026 01-01 01-19 02-16 04-03 05-25 06-19 07-03 09-07 11-26 12-25',
+    '2027 01-01 01-18 02-15 03-26 05-31 06-18 07-05 09-06 11-25 12-24',
+    '2028 01-17 02-21 04-14 05-29 06-19 07-04 09-04 11-23 12-25'
+  ].flatMap(s=>s.slice(5).split(' ').map(d=>s.slice(0,4)+'-'+d)));
+  const shortSessions=new Set('2025-07-03 2025-11-28 2025-12-24 2026-11-27 2026-12-24 2027-11-26 2028-07-03 2028-11-24'.split(' '));
+  const closeTime=d=>shortSessions.has(d)?'13:00':'16:00';
+  const tradingDay=d=>dateOK(d)&& !closed.has(d)&& ![0,6].includes(new Date(d).getUTCDay());
+  function nextSession(d,step=1){
+    do{ d=new Date(Date.parse(d)+step*86400000).toISOString().slice(0,10); }while(!tradingDay(d));
+    return d;
+  }
+  function schedule(d,days){
+    requireOK(tradingDay(d)&&Number.isInteger(days)&&days>=1&&days<=5,'請選擇美股交易日及 1 至 5 日的持有期。');
+    const sessions=[d];
+    while(sessions.length<days)sessions.push(nextSession(sessions.at(-1)));
+    return sessions;
+  }
+  function observe(t,bars,today) {
+    let hit=t.hit, quote=t.quote;
+    for(const b of bars) {
+      if(b.s!==t.s||b.d<t.d||b.d>today)continue;
+      if(!quote||b.d>quote.d||(b.d===quote.d&&!quote.manual))quote={d:b.d,c:b.c,manual:false};
+      // 買入當日盤中低位可能發生於成交前。未確認開市買入時只以收市價判斷。
+      const lowest=b.d===t.d&&!t.atOpen?b.c:b.l;
+      if(lowest<=t.stop && (!hit||b.d<hit))hit=b.d;
+    }
+    return {...t,quote,hit};
+  }
+  function status(t,today,time) {
+    const sessions=schedule(t.d,t.days),deadline=sessions.at(-1),close=closeTime(deadline);
+    const late=today>deadline||(today===deadline&&time>=close);
+    const due=today===deadline;
+    const label=t.hit?'已觸止蝕':late?'已過離場時間':due?'今日到期':'持倉追蹤';
+    return {deadline,close,late,due,label,urgent:!!t.hit||late||due,
+      held:sessions.filter(d=>d<=today).length,estimated:t.d<'2025-01-01'||deadline>'2028-12-31'};
+  }
+  function net(t,out) {
+    return (out*(1-t.fee/100)-t.price*(1+t.fee/100))*t.qty;
+  }
+  return {base,versions,symbolOK,dateOK,requireOK,parseCSV,csv,merge,prepare,mean,rules,plan,checks,stats,run,legacy,reprice,stress,
+    closeTime,tradingDay,nextSession,schedule,observe,status,net};
 })();
 if (typeof module!=='undefined') module.exports=Lab;
