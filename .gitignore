@@ -1,0 +1,13 @@
+# Only application files may enter this public repository.
+*
+!/.gitignore
+!/.nojekyll
+!/index.html
+!/style.css
+!/engine.js
+!/engine.test.js
+!/demo.js
+!/charts.js
+!/app.js
+!/data.js
+!/README.md
