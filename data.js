@@ -63,7 +63,7 @@ const StorageLab=(()=>{
     }
     const {archive,notes}=data;
     if(archive){
-      valid(Array.isArray(archive.watch)&&Array.isArray(archive.trades));
+      valid(Array.isArray(archive.watch)&&Array.isArray(archive.trades)&&(archive.asOf==null||Lab.dateOK(archive.asOf)));
       for(const w of archive.watch)valid(Lab.symbolOK(w.s)&&[w.status,w.sector,w.signal,w.entry,w.buy,w.sl,w.expiry,w.why].every(text));
       for(const t of archive.trades)valid(Lab.symbolOK(t.s) && [t.entry,t.exit,t.signal].every(Lab.dateOK) &&
         [t.price,t.stop,t.out].every(price)&&text(t.reason));

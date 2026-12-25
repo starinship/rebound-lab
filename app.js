@@ -36,13 +36,22 @@
   const storage=StorageLab;
   let state,dbReady=false,demo=true,data,version='4.0',page='home',index,chosen,span=60,filter='全部',query='',period='全部',oldQuery='',oldFilter='全部';
   let result,focus,compare,plan,toastTimer,busy=false;
-  const generated=sampleRows();
+  const includesSample=rows=>rows.some(r=>/^SIM-[A-L]$/.test(r.s));
   const eastern=new Intl.DateTimeFormat('sv-SE',{timeZone:'America/New_York',year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',hourCycle:'h23'});
   const nowET=()=>eastern.format(new Date()).split(' ');
   const lastDay=()=>Lab.tradingDay(nowET()[0])?nowET()[0]:Lab.nextSession(nowET()[0],-1);
   const exact=n=>'$'+Number(n.toFixed(6)).toLocaleString('en-US',{minimumFractionDigits:2,maximumFractionDigits:6});
   const isOpen=t=>t.tracked&&!t.out;
   const held=(s,example)=>state.notes.some(t=>isOpen(t)&&t.s===s&&t.demo===example);
+  // Only confirmed journal entries can change the ownership column.
+  function holdingCells(s,example,action){
+    if(held(s,example))return [
+      chip('已買入','teal'),btn('journal','查看賣出計劃','text')
+    ];
+    const sold=state.notes.some(t=>t.tracked&&t.out&&t.s===s&&t.demo===example);
+    return [sold?chip('已賣出'):'<span class="muted">未持有</span>',
+      btn(action+':'+s,ic('plus')+'記錄買入','quick','aria-label="記錄買入 '+esc(s)+'"')];
+  }
   function observed(t,bars=state.bars){
     return Lab.observe(t,t.demo?[]:bars,nowET()[0]);
   }
@@ -74,12 +83,12 @@
       if(!dbReady) toast('瀏覽器禁止儲存，本次變更只保留到關閉分頁。');
     }finally{busy=false;}
   }
-  function resetData(useDemo=!state.bars.length){
+  function resetData(useDemo=false){
     demo=useDemo;
-    data=Lab.prepare(demo?generated:state.bars);
-    index=data.dates.length-1;chosen=null;query='';filter='全部';
+    data=demo?Lab.prepare(sampleRows()):state.bars.length&&!includesSample(state.bars)?Lab.prepare(state.bars):null;
+    index=data?data.dates.length-1:0;chosen=null;query='';filter='全部';focus=null;compare=null;
   }
-  const synthetic=()=>demo||data.symbols.some(s=>/^SIM-[A-L]$/.test(s));
+  const synthetic=()=>demo;
   function sourceTag(){
     return synthetic()?chip('合成示例 · 非實盤','amber'):chip('匯入日線 · 非即時','teal');
   }
@@ -99,7 +108,7 @@
     $('main').innerHTML=(!dbReady?'<p class="warn">瀏覽器無法儲存，重新整理即會遺失變更。請先備份。</p>':'')+
       ({home:homeView,test:testView,data:dataView,journal:journalView,old:oldView}[page])();
     if(page==='home'){drawScan();calcPlan();}
-    if(page==='old') drawOld();
+    if($('watch')) drawOld();
     drawChart();
   }
   function drawChart(){
@@ -107,12 +116,24 @@
       const bars=data.all.get(focus.s).filter(x=>x.i<=index).slice(-span);
       Charts.draw($('priceChart'),bars,null,result.points.get(focus.s)||[]);
     }
-    if(page==='test') Charts.draw($('curve'),compare[0].curve,compare);
+    if(page==='test'&&compare) Charts.draw($('curve'),compare[0].curve,compare);
+  }
+  function loadView(test=false){
+    const ownCount=state.notes.filter(t=>isOpen(t)&&!t.demo).length;
+    const top=title(test?'策略回測':'超賣反彈推演',btn('journal',ic('book')+'我的持倉 '+ownCount+' 筆','secondary')+paramBtn(),chip('尚未匯入日線'));
+    const alert=state.bars.length?'<p class="warn">已隱藏含示例代號的舊日線。請匯入自己的日線並選「取代全部日線」。手帳會保留。</p>':'';
+    const html=state.archive?'<h2>已匯入 v3.1 歷史紀錄</h2><p>原檔有 '+state.archive.watch.length+' 隻股票。完整策略回測需要另匯入日線。</p>'+btn('old','查看歷史紀錄','secondary'):
+      '<h2>沿用 v3.1 股票清單</h2><p>選取原來的「超賣反彈_v3.1_波幅止蝕模擬」HTML，查看個股代號、當日訊號和已完成交易。</p>'+btn('import:legacy',ic('upload')+'匯入 v3.1 原檔',test?'secondary':'primary');
+    const csv='<h2>用日線推演新訊號</h2><p>匯入 SPY 和個股的日線 CSV，查看 K 線、買入候選及策略回測。價格依檔案日期，不會自動更新。</p>'+
+      btn('import:replace',ic('upload')+'匯入日線 CSV',test?'primary':'secondary')+btn('sample','下載空白範本','text');
+    return top+reminders()+alert+'<div class="sources">'+[...(test?[csv,html]:[html,csv])].map(x=>'<section class="panel">'+x+'</section>').join('')+
+      '</div><div class="sourceNote">'+ic('shield')+'檔案只在本機瀏覽器讀取。確認買入紀錄後才會建立持倉。</div>';
   }
   function homeView(){
+    if(!data)return state.archive?oldView(true):loadView();
     result=Lab.run(data,version,state.settings,index);
     focus=result.scan.find(x=>x.s===chosen)||result.scan[0];
-    const heading=title('超賣反彈推演',dateNav()+paramBtn()+importBtn(),sourceTag());
+    const heading=title('超賣反彈推演',(demo?btn('switch','退出示例','secondary'):'')+dateNav()+paramBtn()+importBtn(),sourceTag());
     if(!focus) return heading+'<p class="warn">此交易日沒有個股日線，請選擇較後日期。</p>';
     const {r,s,signal,active}=focus,p=result.p,m=data.spy[index];
     const summary='<div class="quoteTop"><div class="inline"><label class="symbol"><select id="stock" aria-label="股票代號">'+options(result.scan.map(x=>x.s).sort(),s)+'</select>'+ic('down')+'</label>'+
@@ -123,7 +144,7 @@
     const planBox=panel('倉位試算',
       '<div class="fields"><label>假設入場價（USD）<input id="price" type="number" step="any" min="0.0001" max="100000000" value="'+r.c+'"></label><label>14 日 ATR<input id="atr" type="number" min="0" max="100000000" step="any" value="'+(r.atr==null?'':+r.atr.toFixed(6))+'"></label></div>'+
       '<div id="calc"></div><div class="buyActions">'+btn('note','存試算','secondary','id="addNote"')+
-      (held(s,synthetic())?btn('journal',ic('check')+'已買入 · 看賣出計劃','primary'):btn('buy:'+s,ic('check')+'已買入','primary'))+'</div>'+
+      (held(s,synthetic())?btn('journal',ic('check')+'查看賣出計劃','primary'):btn('buy:'+s,ic('plus')+'記錄買入','primary'))+'</div>'+
       '<div class="hint" id="planHint"></div>',group(Lab.versions.map(v=>[v,'v'+v]),version,'version'));
     const pass=focus.check.filter(x=>x[1]).length;
     const past=Lab.stats(result.trades.filter(t=>t.s===s));
@@ -159,18 +180,20 @@
     const rows=result.scan;
     const kind=x=>x.signal?'買入候選':x.active?'回測持倉':'觀望';
     $('filters').innerHTML=group(['全部','買入候選','回測持倉','觀望'].map(s=>[s,s+' '+rows.filter(x=>s==='全部'||kind(x)===s).length]),filter,'filter');
-    $('scan').innerHTML=table(['代號','策略狀態','我的紀錄','收市價','當日漲跌','此前 5 日','收市位置','ATR 14'],
+    const example=synthetic();
+    $('scan').innerHTML=table(['代號','策略狀態',example?'示例持倉':'我的持倉','操作','收市價','當日漲跌','此前 5 日','收市位置','ATR 14'],
       rows.filter(x=>(filter==='全部'||kind(x)===filter)&&x.s.includes(query.toUpperCase())).map(x=>
       tr([btn('pick:'+x.s,x.s,'ticker'),chip(kind(x),x.signal?'teal':x.active?'indigo':''),
-        held(x.s,synthetic())?btn('journal',ic('check')+'賣出計劃','text'):btn('buy:'+x.s,'已買入','quick'),
+        ...holdingCells(x.s,example,'buy'),
         fmt(x.r.c),change(x.r.change),change(x.r.fall),pct(x.r.loc,1),fmt(x.r.atr)],x.s===focus.s?'selected clickable':'clickable')),'scan')+
-      '<p class="muted">「買入候選」只表示收市條件通過，下一交易日開市仍要核對價格和可用資金。成交後才按「已買入」。</p>';
+      '<p class="muted">「買入候選」只表示收市條件通過。成交後按「記錄買入」，確認資料才會新增持倉。'+(example?'示例與個人持倉分開記錄。':'')+'</p>';
   }
   function tradeTable(rows) {
     return table(['代號','訊號日','入場日','買入價','止蝕價','退出日','離場價','原因','淨回報'],rows.slice().reverse().map(t=>
       tr(['<b>'+esc(t.s)+'</b>',t.signal,t.entry,fmt(t.price),fmt(t.stop),t.exit,fmt(t.out),esc(t.reason),change(t.ret)])),'scrollLong');
   }
   function testView(){
+    if(!data)return loadView(true);
     const cut=Math.floor((index+1)*.7);
     const start=period==='後 30%'?cut:0,end=period==='前 70%'?cut-1:index;
     compare=Lab.versions.map(v=>Lab.run(data,v,state.settings,end,start));
@@ -199,27 +222,30 @@
       '<p>同股兩次訊號相隔至少 5 個交易日，即使落選或跳空未買也計算。入場當日為第 1 日。按訊號日收市位置由高至低分配，同分按代號排序。只買整股，不借貸。每筆按前收淨值的 '+p.risk+'% 觸線損失及 '+p.cap+'% 資金雙重限制，最多同持 '+p.slots+' 隻。平倉款翌日才可用。</p>'+
       '<p>各版共用上述倉位限制，與舊報表三份資金輪用的績效口徑不同。此處未計稅項、股息、停牌、流動性與額外滑價。除權與缺日需事先核對。反覆選參數會削弱留出期的驗證價值。</p></div>';
   }
-  function oldView(){
+  function oldView(onBoard=false){
     const arc=state.archive;
-    const heading=title('舊版紀錄',paramBtn()+importBtn(),chip('v3.1 · 歷史快照','indigo'))+reminders();
+    const stamp=Lab.dateOK(arc?.asOf)?' · '+arc.asOf:arc?' · 日期未保存':'';
+    const heading=title(onBoard?'超賣反彈推演':'舊版紀錄',paramBtn()+importBtn(),chip('v3.1 · 歷史快照'+stamp,'indigo'))+reminders();
     if(!arc) return heading+panel('匯入 v3.1 原始 HTML','<div class="prose"><p>選取「超賣反彈_v3.1_波幅止蝕模擬」檔案，查閱當時的訊號、持倉、止蝕價及逐筆回報。只讀取表格文字，原網頁內的程式不會執行。</p><p>舊檔只有交易結果，無法還原完整日線。要比較不同入場條件，請另匯入日線 CSV。</p></div>'+importBtn());
-    return heading+'<div class="stack">'+panel('個股查詢 <small>'+arc.watch.length+' 隻</small>',
+    const intro=onBoard?'<div class="archiveNote"><span>以下為舊檔的歷史訊號。匯入日線後即可按新日期推演。</span>'+btn('import:replace','匯入日線 CSV','secondary')+'</div>':'';
+    return heading+intro+'<div class="stack">'+panel((onBoard?'個股訊號':'個股查詢')+' <small>'+arc.watch.length+' 隻</small>',
       '<div class="row filters"><div id="oldFilters"></div><label class="search">'+ic('lens')+'<input id="oldQuery" type="search" aria-label="搜尋舊版代號" placeholder="搜尋代號" value="'+esc(oldQuery)+'"></label></div><div id="watch"></div>',
-      '<span class="muted">當時狀態，已過期</span>')+
+      '<span class="muted">歷史訊號已過期</span>')+
       panel('已完成交易','<div id="oldStats"></div><div id="riskStress"></div><div id="trades"></div>','<span class="muted">依上方篩選顯示</span>')+'</div>';
   }
   function drawOld(){
     if(!$('watch'))return;
     const {watch,trades}=state.archive;
-    const oldLabel=v=>v==='訊號'?'買入候選':v==='續持'?'模擬續持':esc(v);
+    const oldLabel=v=>v==='訊號'?'當時候選':v==='續持'?'模擬續持':esc(v);
     $('oldFilters').innerHTML=group(['全部','訊號','續持','觀望'].map(v=>[v,oldLabel(v)+' '+watch.filter(w=>v==='全部'||w.status===v).length]),oldFilter,'oldfilter');
-    const subset=watch.filter(w=>(oldFilter==='全部'||oldFilter===w.status)&&w.s.includes(oldQuery.toUpperCase()));
+    const subset=watch.filter(w=>(oldFilter==='全部'||oldFilter===w.status)&&w.s.includes(oldQuery.toUpperCase()))
+      .sort((a,b)=>Number(b.status==='訊號')-Number(a.status==='訊號')||a.s.localeCompare(b.s));
     const ids=new Set(subset.map(w=>w.s));
     const items=Lab.reprice(trades.filter(t=>ids.has(t.s)),.1);
-    $('watch').innerHTML=table(['代號','歷史狀態','我的紀錄','行業','訊號日','入場日','買入價','止蝕價','最遲退出','筆數','勝率','每筆平均','當日判斷'],subset.map(w=>{
+    $('watch').innerHTML=table(['代號','歷史狀態','我的持倉','操作','行業','訊號日','入場日','買入價','止蝕價','最遲退出','筆數','勝率','每筆平均','當日判斷'],subset.map(w=>{
       const x=Lab.stats(items.filter(t=>t.s===w.s));
       return tr([btn('oldpick:'+w.s,w.s,'ticker'),chip(oldLabel(w.status),w.status==='訊號'?'teal':''),
-        held(w.s,false)?btn('journal','賣出計劃','text'):btn('oldbuy:'+w.s,'已買入','quick'),
+        ...holdingCells(w.s,false,'oldbuy'),
         ...[w.sector,w.signal,w.entry,w.buy,w.sl,w.expiry].map(esc),x.n,pct(x.rate,1),change(x.avg),esc(w.why)]);
     }),'scan');
     const stat=Lab.stats(items);
@@ -240,7 +266,7 @@
     const q=t.quote;
     const note=t.hit?'在 '+t.hit+' 記錄到觸線，請核對實際成交。':t.late?'已超過預定收市時間，請核對持倉。':
       t.due?'今日為最後持有日，請於收市前核對。':!q?'尚無買入後價格，請更新價格或匯入日線。':'若觸及止蝕，按原計劃提前退出。';
-    const actions=btn('quote:'+t.i,'更新價格','secondary')+btn('settle:'+t.i,ic('check')+'已賣出','primary');
+    const actions=btn('quote:'+t.i,'更新價格','secondary')+btn('settle:'+t.i,ic('plus')+'記錄賣出','primary');
     return '<section class="panel position '+(t.urgent?'urgent':'')+'"><div class="row"><h2>'+t.s+
       (t.demo?chip('合成示例','amber'):'')+chip(t.label,t.urgent?'red':'teal')+'</h2><div class="inline">'+actions+'</div></div>'+
       '<div class="metrics">'+[['買入價 × 股數',exact(t.price)+' × '+t.qty],['固定止蝕價',exact(t.stop)],
@@ -254,6 +280,8 @@
   }
   function journalView(){
     const open=positions();
+    const personal=open.filter(t=>!t.demo).length;
+    const exampleCount=open.length-personal;
     const records=state.notes.map((t,i)=>({...t,i})).filter(t=>!isOpen(t)).reverse();
     const rows=records.map(t=>tr([
       '<b>'+esc(t.s)+'</b> '+(t.demo?chip('示例','amber'):''),
@@ -263,22 +291,22 @@
       (t.out?'':btn('settle:'+t.i,'結算','text'))+btn('delete:'+t.i,'移除','text danger')
     ]));
     return title('持倉手帳',btn('home','前往推演','secondary')+btn('manual',ic('plus')+'記錄買入','primary'))+
-      '<div class="stack"><div><h2>賣出計劃 <small>'+open.length+' 筆待跟進</small></h2>'+
-      '<p class="muted">按美東日期追蹤，獨立於看板重播。請匯入日線或手動更新價格。沒有即時行情或背景通知，只有確認「已賣出」才會結算。</p></div>'+
-      (open.length?open.map(positionCard).join(''):'<section class="panel">尚未記錄買入。可以由看板按「已買入」，或在這裡直接輸入。</section>')+
+      '<div class="stack"><div><h2>賣出計劃 <small>我的持倉 '+personal+' 筆'+(exampleCount?' · 示例持倉 '+exampleCount+' 筆':'')+'</small></h2>'+
+      '<p class="muted">按美東日期追蹤，獨立於看板重播。請匯入日線或手動更新價格。沒有即時行情或背景通知，只有確認賣出紀錄才會結算。</p></div>'+
+      (open.length?open.map(positionCard).join(''):'<section class="panel">目前沒有持倉。成交後按「記錄買入」並確認，就會在這裡看到賣出計劃。</section>')+
       panel('已賣出與試算 <small>'+records.length+' 筆</small>',
       table(['代號','買入或試算日','策略','買價','止蝕價','股數','離場日','賣價','淨回報及損益','筆記','操作'],rows))+'</div>';
   }
   function dataView(){
     const own=state.bars.length;
     return title('資料管理',importBtn())+'<div class="stack">'+
-      panel('瀏覽器內的資料','<p class="muted">目前看板使用'+(demo?'合成示例':'匯入日線')+'。示例和個人日線分開處理。</p>'+
+      panel('瀏覽器內的資料','<p class="muted">目前看板顯示'+(demo?'合成示例':data?'匯入日線':state.archive?'v3.1 歷史紀錄':'匯入指引')+'。合成示例只供練習，重新開啟時會退出示例。</p>'+
       info('匯入日線',fmt(own,0)+' 行')+info('v3.1 歷史交易',(state.archive?.trades.length||0)+' 筆')+info('持倉手帳',state.notes.length+' 筆')+
-      '<div class="actions">'+(own?btn('switch',demo?'切換到我的日線':'切換到合成示例','secondary'):'')+
+      '<div class="actions">'+btn('switch',demo?'退出合成示例':'試用合成示例','secondary')+
       (state.archive?btn('old','查看舊版紀錄','secondary'):'')+btn('backup',ic('download')+'下載備份','primary')+btn('restore','還原備份','secondary')+'</div>')+
       panel('日線格式','<div class="prose"><p>將 SPY 及個股放在同一份 UTF-8 CSV。日期採美東正常交易日，價格請用一致的拆股調整口徑。每個代號每天一行，同一代號從首日至最後一日需與 SPY 對齊。至少 20 日，回測宜使用更長期間。</p>'+
       '<code>date,symbol,open,high,low,close,volume</code><p>成交量可省略。合併時同日同股採用新值。SPY 作為交易日曆，程式不能識別所有股票一起缺少的交易日。</p></div>'+
-      btn('sample',ic('download')+'下載示例 CSV','secondary'))+
+      btn('sample',ic('download')+'下載空白 CSV 範本','secondary'))+
       panel(ic('shield')+' 保存與私隱','<div class="prose"><p>免登入，資料以未加密形式儲存在目前瀏覽器的 IndexedDB。能使用同一瀏覽器設定檔的人可以查看。同一網域下的其他網頁也可能存取，請勿輸入券商密碼等敏感資料。</p>'+
       '<p>程式不會上傳日線、紀錄或設定，也不會自動同步。公開網站由 GitHub Pages 提供，載入網頁時主機會收到一般連線資訊。無痕模式、清除網站資料或瀏覽器回收空間均可能使紀錄消失。</p><p>下載的 JSON 備份含完整明文資料，請自行妥善保管。換裝置可用備份還原。</p></div>'+
       btn('clear','清除此工具的本機資料','secondary danger'))+'</div>';
@@ -304,7 +332,7 @@
     const entry=row?Lab.nextSession(row.r.d):null;
     const d=!example&&entry&&entry<=nowET()[0]?entry:lastDay();
     draft={s,example,v,p,atr,auto,row};
-    modal('記錄已買入'+(s?' · '+esc(s):''),
+    modal('記錄買入'+(s?' · '+esc(s):''),
       '<p class="muted">'+(example?'這筆會標為合成示例。':row?'已預填試算值，請換成實際成交資料。':'請輸入成交資料及預設止蝕價。')+
       ' 只在本機記錄，不會落單。</p>'+
       '<div class="fields">'+(s?'':'<label>美股代號<input name="symbol" maxlength="12" required placeholder="例如 AAPL"></label>')+
@@ -312,7 +340,7 @@
       '<label>成交股數<input name="qty" type="number" step="1" min="1" max="1000000000" required value="'+(trial?.qty||'')+'"></label>'+
       (auto?'':numInput('stop','固定止蝕價'))+
       '<label>持有上限（交易日）<input name="days" type="number" min="1" max="5" step="1" value="'+p.days+'" required></label></div>'+
-      '<label class="check"><input type="checkbox" name="atOpen">開市時已買入，計入當日最低價</label>'+
+      '<label class="check"><input type="checkbox" name="atOpen">開市成交，計入當日最低價</label>'+
       '<div id="exitPreview" aria-live="polite"></div><label>備註（選填）<input name="note" maxlength="500"></label>',
       'buy','確認買入紀錄');
     previewBuy();
@@ -351,11 +379,12 @@
       '<label class="check"><input name="trend" type="checkbox" '+(p.trend?'checked':'')+'>SPY 同時高於 5 日和 20 日線</label>'+
       btn('defaults','恢復預設值','text')+'<p class="muted">調整後按「套用」重算。完整規則見策略回測。</p>','settings','套用');
   }
-  function importer(){
+  function importer(kind){
     modal('匯入資料','<p class="muted">檔案只在此瀏覽器處理。請選一種格式。</p>'+
       '<label>資料類型<select name="kind" id="kind"><option value="legacy">v3.1 原版 HTML · 查看歷史交易</option><option value="csv">日線 CSV · 追加或更新</option><option value="replace">日線 CSV · 取代全部日線</option></select></label>'+
       '<label class="file">選擇檔案<input type="file" name="file" required accept=".html,.htm,.csv"></label><div id="importHint"></div>'+
       btn('sample',ic('download')+'下載日線 CSV 範本','text'),'import','匯入');
+    if(kind)$('kind').value=kind;
     importHint();
   }
   function importHint(){
@@ -395,10 +424,11 @@
           const archive=Lab.legacy(raw);
           if(state.archive&&!confirm('要取代現有的 v3.1 歷史紀錄嗎？'))return;
           await commit({...state,archive});
-          oldQuery='';oldFilter='全部';page='old';message='已讀入 '+archive.trades.length+' 筆舊版交易';
+          resetData();oldQuery='';oldFilter='全部';page=data?'old':'home';message='已讀入 '+archive.watch.length+' 隻股票及 '+archive.trades.length+' 筆舊版交易';
         }else{
           const rows=Lab.parseCSV(raw);
           const bars=kind==='csv'?Lab.merge(state.bars,rows):rows;
+          Lab.requireOK(!includesSample(bars),'請不要混入 SIM 示例資料。請改用自己的日線，並選「取代全部日線」。');
           Lab.prepare(bars);
           if(state.bars.length && kind==='replace'&&!confirm('要取代現有的全部日線嗎？'))return;
           const notes=state.notes.map(t=>isOpen(t)?observed(observed(t),bars):t);
@@ -450,7 +480,7 @@
     if(tabs.some(t=>t[0]===code)){page=code;render();window.scrollTo(0,0);return;}
     switch(code){
       case 'cancel':$('modal').close();return;
-      case 'import':importer();return;
+      case 'import':importer(v);return;
       case 'settings':settingsForm(state.settings);return;
       case 'defaults':settingsForm(Lab.base);return;
       case 'prev':index=Math.max(19,index-1);break;
@@ -464,7 +494,7 @@
       case 'oldpick':oldQuery=v;$('oldQuery').value=v;drawOld();return;
       case 'backup':download('rebound-backup-'+new Date().toISOString().slice(0,10)+'.json',JSON.stringify(state),'application/json');return;
       case 'restore':modal('還原備份','<label class="file">選擇備份 JSON<input type="file" name="file" required accept=".json"></label><p class="warn">還原將替換這個瀏覽器內的所有研究室紀錄。建議先下載現有備份。</p>','restore','檢查並還原');return;
-      case 'sample':download('sample-bars.csv',Lab.csv(generated),'text/csv');return;
+      case 'sample':download('daily-template.csv',Lab.csv([]),'text/csv');return;
       case 'clear':modal('清除本機資料','<p>將移除本工具的日線、手帳、舊版紀錄與設定。無法復原。</p><label>請輸入「清除」確認<input name="confirm" required autocomplete="off"></label>','clear','確認清除');return;
       case 'switch':resetData(!demo);page='home';break;
       case 'buy':case 'oldbuy':case 'manual':buyForm(code,v);return;
@@ -482,7 +512,7 @@
       case 'settle':{
         const t=state.notes[v];
         if(t.tracked){
-          modal('記錄已賣出 · '+t.s,info('全部賣出',t.qty+' 股')+info('原買價',exact(t.price))+
+          modal('記錄賣出 · '+t.s,info('全部賣出',t.qty+' 股')+info('原買價',exact(t.price))+
             '<div class="fields">'+dayInput('exit','賣出日（美東）',lastDay(),t.d)+numInput('out','實際賣價')+
             '</div><p class="muted">記錄整筆離場後會停止追蹤。請按成交紀錄填寫。</p><div id="sellPreview"></div>',action,'確認賣出紀錄');return;
         }
@@ -528,8 +558,7 @@
   async function init(){
     try{state=await storage.connect();dbReady=true;}
     catch{state=storage.empty();}
-    if(state.notes.some(isOpen)) page='journal';
-    else if(state.archive && !state.bars.length) page='old';
+    if(state.notes.some(t=>isOpen(t)&&!t.demo)) page='journal';
     resetData();render();
     let clock=nowET().join(' ');
     const tick=()=>{

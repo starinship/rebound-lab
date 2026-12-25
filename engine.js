@@ -177,7 +177,9 @@ const Lab = (() => {
       }
     }
     requireOK(trades.length && watch.length && trades.every(t=>watch.some(w=>w.s===t.s)),'找不到 v3.1 原版的交易及個股表。請選擇原始 HTML。');
-    return {watch,trades};
+    const match=raw.match(/(\d{4})\s*年\s*(\d{1,2})\s*月\s*(\d{1,2})\s*日\s*·\s*美東時間/);
+    const date=match && [match[1],match[2].padStart(2,'0'),match[3].padStart(2,'0')].join('-');
+    return {watch,trades,asOf:dateOK(date)?date:null};
   }
   function reprice(trades,fee) {
     return trades.map(t=>({...t,ret:100*(t.out*(1-fee/100)/(t.price*(1+fee/100))-1)}));

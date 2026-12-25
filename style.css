@@ -215,3 +215,26 @@ footer{display:flex;justify-content:space-between;gap:8px;padding:22px 0 30px;fo
  .fields input[type=date]{padding:7px 3px;font-size:13px;max-width:100%}
  #exitPreview .pair{font-size:13px}
 }
+.sources{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:18px}
+.sources .panel{padding:28px}
+.sources h2{font-size:20px}
+.sources p{max-width:35em;margin:10px 0 22px;color:var(--muted);line-height:1.9}
+.sources button+button{margin-left:15px}
+.sourceNote,.archiveNote{display:flex;gap:10px;align-items:center;font-size:14px}
+.sourceNote{margin:18px 0;color:var(--muted)}
+.archiveNote{background:#e2f4ef;color:#12554d;border-radius:10px;justify-content:space-between;padding:12px 18px;margin-bottom:16px;flex-wrap:wrap}
+.quick svg{width:14px;height:14px}
+@media(max-width:770px){
+ .sources{grid-template-columns:1fr;gap:12px}
+ .sources .panel{padding:19px}
+ .sources h2{font-size:18px}
+ .sources p{margin:8px 0 15px}
+ .sourceNote{font-size:13px}
+ .archiveNote{padding:12px}
+}
+@media(max-width:550px){
+ .scan th:nth-child(-n+4),.scan td:nth-child(-n+4){font-size:12px;padding:9px 6px}
+ .scan .quick{font-size:12px;padding:4px 6px;gap:2px}
+ .scan .chip{padding:3px 5px}
+ .scan .text{font-size:12px}
+}
